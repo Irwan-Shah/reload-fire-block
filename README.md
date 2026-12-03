@@ -4,8 +4,9 @@ A Malaysian-inspired multiplayer browser game: a rock-paper-scissors-style
 showdown where players secretly choose to **reload**, **fire** or **block**
 each round.
 
-**Status:** the game engine (rules only) is done and tested. The server
-(`server/`) and browser client (`client/`) come next.
+**Status:** engine, Socket.IO server and React client are in place. Two
+players can play online: each round both pick in secret within a time limit
+(default 10s) and the choices are revealed together.
 
 ## Quick start
 
@@ -14,6 +15,9 @@ Requires Node.js 20+.
 ```bash
 npm install
 npm test            # run the engine tests
+npm run dev:server  # game server on :8080 (ROUND_SECONDS=10, REVEAL_SECONDS=5)
+npm run dev:client  # UI on http://localhost:5173 (open in two tabs to play)
+npm run build && npm start   # production: server also serves client/dist
 npm run play        # play hot-seat in the terminal (pass the laptop around)
 npm run simulate    # play 10,000 bot games and print stats
 ```
@@ -38,8 +42,9 @@ shared/                 code used by BOTH server and client
   test/engine.test.ts   Vitest tests for every rule and edge case
   scripts/play.ts       terminal hot-seat game
   scripts/simulate.ts   bot simulator for balancing
-server/                 (next) Node.js + Socket.IO
-client/                 (next) React + Vite + Tailwind
+  src/protocol.ts       Socket.IO event types
+server/                 Node.js + Socket.IO: rooms, round timer, reveal
+client/                 React + Vite (plain CSS)
 ```
 
 ## Current rules (MVP draft)

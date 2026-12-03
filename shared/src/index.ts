@@ -9,3 +9,11 @@ export {
   resolveRound,
   validateAction,
 } from "./engine.js";
+export type {
+  Ack,
+  ClientToServerEvents,
+  RoomInfo,
+  RoomPlayer,
+  RoundStart,
+  ServerToClientEvents,
+} from "./protocol.js";
