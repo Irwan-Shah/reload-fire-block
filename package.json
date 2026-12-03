@@ -1,0 +1,14 @@
+{
+  "name": "reload-fire-block",
+  "private": true,
+  "description": "Malaysian-inspired multiplayer reload / fire / block game",
+  "workspaces": [
+    "shared"
+  ],
+  "scripts": {
+    "test": "npm run test -w shared",
+    "typecheck": "npm run typecheck -w shared",
+    "play": "npm run play -w shared --",
+    "simulate": "npm run simulate -w shared --"
+  }
+}

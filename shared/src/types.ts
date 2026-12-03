@@ -1,0 +1,139 @@
+/**
+ * Core data types for the game engine.
+ *
+ * These types are shared by the server (which runs the engine) and the
+ * client (which renders state and can pre-check moves for nicer UX).
+ * Nothing in here knows about sockets, timers or React.
+ */
+
+export type PlayerId = string;
+
+// ---------------------------------------------------------------------------
+// Rules
+// ---------------------------------------------------------------------------
+
+/** Every tunable number lives here, so playtesting never means editing logic. */
+export interface Rules {
+  startingHp: number;
+  startingAmmo: number;
+  ammoPerReload: number;
+  /** Reload is not allowed when ammo is already at this value. */
+  maxAmmo: number;
+  fireCost: number;
+  fireDamage: number;
+  /** Anti-stall: a player may block at most this many rounds in a row. */
+  maxConsecutiveBlocks: number;
+  /** Anti-stall: the game ends in a draw after this many rounds. */
+  maxRounds: number;
+  minPlayers: number;
+  maxPlayers: number;
+}
+
+// ---------------------------------------------------------------------------
+// Actions
+// ---------------------------------------------------------------------------
+
+export type Action =
+  | { type: "reload" }
+  | { type: "block" }
+  | { type: "fire"; targetId: PlayerId };
+
+export type ActionType = Action["type"];
+
+/**
+ * What a player actually "did" in a resolved round. `none` means they did
+ * not submit in time (or were disconnected): they gain nothing and defend
+ * nothing.
+ */
+export type ResolvedAction = Action | { type: "none" };
+
+/** Actions submitted for one round, keyed by player. Missing = `none`. */
+export type ActionMap = Partial<Record<PlayerId, Action>>;
+
+// ---------------------------------------------------------------------------
+// State
+// ---------------------------------------------------------------------------
+
+export interface PlayerState {
+  id: PlayerId;
+  name: string;
+  hp: number;
+  ammo: number;
+  alive: boolean;
+  /** How many rounds in a row this player has blocked (for the block limit). */
+  blockStreak: number;
+}
+
+export type GameStatus = "playing" | "finished";
+
+export type EndReason =
+  | "last_standing" // exactly one player left: they win
+  | "all_eliminated" // everyone remaining died in the same round: draw
+  | "round_limit"; // maxRounds reached with 2+ alive: draw
+
+export interface GameState {
+  /** The round currently being played (starts at 1). */
+  round: number;
+  players: PlayerState[];
+  status: GameStatus;
+  /** Set when status is "finished"; null means a draw. */
+  winnerId: PlayerId | null;
+  endReason: EndReason | null;
+  rules: Rules;
+}
+
+// ---------------------------------------------------------------------------
+// Validation
+// ---------------------------------------------------------------------------
+
+export type ActionErrorCode =
+  | "GAME_OVER"
+  | "UNKNOWN_PLAYER"
+  | "PLAYER_ELIMINATED"
+  | "NOT_ENOUGH_AMMO"
+  | "INVALID_TARGET"
+  | "AMMO_FULL"
+  | "BLOCK_LIMIT";
+
+export type ValidationResult = { ok: true } | { ok: false; code: ActionErrorCode };
+
+/** What a player may do right now; handy for enabling/disabling UI buttons. */
+export interface LegalActions {
+  reload: boolean;
+  block: boolean;
+  /** Ids of players this player may fire at (empty = cannot fire). */
+  fireTargets: PlayerId[];
+}
+
+// ---------------------------------------------------------------------------
+// Round results
+// ---------------------------------------------------------------------------
+
+/**
+ * A step-by-step story of what happened in a round. The client can play
+ * these back in order as animations ("Aisyah reloads", "Ben fires at Aisyah",
+ * "Aisyah is hit", ...).
+ */
+export type RoundEvent =
+  | { type: "reloaded"; playerId: PlayerId; ammo: number }
+  | { type: "blocked"; playerId: PlayerId }
+  | { type: "idle"; playerId: PlayerId }
+  | { type: "fired"; shooterId: PlayerId; targetId: PlayerId }
+  | { type: "shot_blocked"; shooterId: PlayerId; targetId: PlayerId }
+  | { type: "hit"; shooterId: PlayerId; targetId: PlayerId; damage: number; hpLeft: number }
+  | { type: "eliminated"; playerId: PlayerId };
+
+export interface RoundResult {
+  /** The round that was just resolved. */
+  round: number;
+  /** Every alive player's revealed action (including `none`). */
+  actions: Record<PlayerId, ResolvedAction>;
+  events: RoundEvent[];
+  /** State after resolution: either the next round, or a finished game. */
+  state: GameState;
+}
+
+export interface NewPlayer {
+  id: PlayerId;
+  name: string;
+}

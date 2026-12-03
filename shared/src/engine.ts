@@ -1,0 +1,267 @@
+/**
+ * The game engine: pure functions only.
+ *
+ *   createGame(players, rules?)        -> GameState
+ *   validateAction(state, id, action)  -> ok | error code
+ *   getLegalActions(state, id)         -> what buttons to enable
+ *   resolveRound(state, actions)       -> { actions, events, state }
+ *
+ * "Pure" means: no sockets, no timers, no Date.now(), no Math.random(), and
+ * the input state is never mutated. The same inputs always give the same
+ * output, which is what makes this easy to unit-test and safe to share
+ * between server and client.
+ */
+
+import { makeRules } from "./rules.js";
+import type {
+  Action,
+  ActionErrorCode,
+  ActionMap,
+  GameState,
+  LegalActions,
+  NewPlayer,
+  PlayerId,
+  PlayerState,
+  ResolvedAction,
+  RoundEvent,
+  RoundResult,
+  Rules,
+  ValidationResult,
+} from "./types.js";
+
+/** Thrown when the engine is called with input that should never reach it. */
+export class EngineError extends Error {
+  constructor(
+    public readonly code: ActionErrorCode | "INVALID_SETUP",
+    message: string,
+  ) {
+    super(message);
+    this.name = "EngineError";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Setup
+// ---------------------------------------------------------------------------
+
+export function createGame(players: NewPlayer[], ruleOverrides: Partial<Rules> = {}): GameState {
+  const rules = makeRules(ruleOverrides);
+
+  if (players.length < rules.minPlayers || players.length > rules.maxPlayers) {
+    throw new EngineError(
+      "INVALID_SETUP",
+      `Need ${rules.minPlayers}-${rules.maxPlayers} players, got ${players.length}`,
+    );
+  }
+  const ids = new Set(players.map((p) => p.id));
+  if (ids.size !== players.length) {
+    throw new EngineError("INVALID_SETUP", "Player ids must be unique");
+  }
+
+  return {
+    round: 1,
+    players: players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      hp: rules.startingHp,
+      ammo: rules.startingAmmo,
+      alive: true,
+      blockStreak: 0,
+    })),
+    status: "playing",
+    winnerId: null,
+    endReason: null,
+    rules,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Queries
+// ---------------------------------------------------------------------------
+
+export function getPlayer(state: GameState, id: PlayerId): PlayerState | undefined {
+  return state.players.find((p) => p.id === id);
+}
+
+export function alivePlayers(state: GameState): PlayerState[] {
+  return state.players.filter((p) => p.alive);
+}
+
+/**
+ * Is this action legal for this player right now?
+ *
+ * Note what is NOT checked here: "already submitted this round" and "wrong
+ * round number". Those depend on the room's collection phase, not on the
+ * game rules, so they belong to the room manager on the server.
+ */
+export function validateAction(state: GameState, playerId: PlayerId, action: Action): ValidationResult {
+  if (state.status !== "playing") return fail("GAME_OVER");
+
+  const player = getPlayer(state, playerId);
+  if (!player) return fail("UNKNOWN_PLAYER");
+  if (!player.alive) return fail("PLAYER_ELIMINATED");
+
+  const { rules } = state;
+  switch (action.type) {
+    case "reload":
+      return player.ammo >= rules.maxAmmo ? fail("AMMO_FULL") : OK;
+
+    case "block":
+      return player.blockStreak >= rules.maxConsecutiveBlocks ? fail("BLOCK_LIMIT") : OK;
+
+    case "fire": {
+      if (player.ammo < rules.fireCost) return fail("NOT_ENOUGH_AMMO");
+      const target = getPlayer(state, action.targetId);
+      if (!target || !target.alive || target.id === player.id) return fail("INVALID_TARGET");
+      return OK;
+    }
+
+    default: {
+      // If a new action type is added to the union and not handled above,
+      // TypeScript reports an error on this line.
+      const unhandled: never = action;
+      throw new EngineError("INVALID_SETUP", `Unknown action ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
+export function getLegalActions(state: GameState, playerId: PlayerId): LegalActions {
+  const fireTargets = state.players
+    .filter((t) => validateAction(state, playerId, { type: "fire", targetId: t.id }).ok)
+    .map((t) => t.id);
+
+  return {
+    reload: validateAction(state, playerId, { type: "reload" }).ok,
+    block: validateAction(state, playerId, { type: "block" }).ok,
+    fireTargets,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Round resolution
+// ---------------------------------------------------------------------------
+
+/**
+ * Resolve one round of simultaneous actions.
+ *
+ * Every action is judged against the state at the START of the round, so
+ * the order players submitted in never matters. Steps:
+ *
+ *   1. Apply each player's own action (reload gains ammo, fire spends it,
+ *      block/idle update the block streak).
+ *   2. Deliver every shot: blocked if the target blocked, otherwise a hit.
+ *      A player who is shot this round still gets their own shot off, so
+ *      mutual fire means both are hit.
+ *   3. Eliminate anyone at 0 HP.
+ *   4. Check for game over; otherwise advance to the next round.
+ *
+ * Alive players missing from `actions` count as `none` (timed out).
+ * Illegal actions throw: the server must validate before storing them.
+ */
+export function resolveRound(state: GameState, actions: ActionMap): RoundResult {
+  if (state.status !== "playing") {
+    throw new EngineError("GAME_OVER", "Cannot resolve a round of a finished game");
+  }
+
+  for (const [playerId, action] of Object.entries(actions)) {
+    if (!action) continue;
+    const check = validateAction(state, playerId, action);
+    if (!check.ok) {
+      throw new EngineError(check.code, `Illegal action from ${playerId}: ${JSON.stringify(action)}`);
+    }
+  }
+
+  const next: GameState = structuredClone(state);
+  const { rules } = next;
+  const contenders = next.players.filter((p) => p.alive);
+  const events: RoundEvent[] = [];
+  const resolved: Record<PlayerId, ResolvedAction> = {};
+
+  // 1. Each player's own action.
+  for (const player of contenders) {
+    const action: ResolvedAction = actions[player.id] ?? { type: "none" };
+    resolved[player.id] = action;
+
+    switch (action.type) {
+      case "reload":
+        player.ammo = Math.min(rules.maxAmmo, player.ammo + rules.ammoPerReload);
+        player.blockStreak = 0;
+        events.push({ type: "reloaded", playerId: player.id, ammo: player.ammo });
+        break;
+      case "block":
+        player.blockStreak += 1;
+        events.push({ type: "blocked", playerId: player.id });
+        break;
+      case "fire":
+        player.ammo -= rules.fireCost;
+        player.blockStreak = 0;
+        events.push({ type: "fired", shooterId: player.id, targetId: action.targetId });
+        break;
+      case "none":
+        player.blockStreak = 0;
+        events.push({ type: "idle", playerId: player.id });
+        break;
+    }
+  }
+
+  // 2. Deliver shots.
+  for (const shooter of contenders) {
+    const action = resolved[shooter.id];
+    if (action?.type !== "fire") continue;
+
+    const target = contenders.find((p) => p.id === action.targetId);
+    if (!target) continue; // unreachable: validated above
+
+    if (resolved[target.id]?.type === "block") {
+      events.push({ type: "shot_blocked", shooterId: shooter.id, targetId: target.id });
+    } else {
+      target.hp = Math.max(0, target.hp - rules.fireDamage);
+      events.push({
+        type: "hit",
+        shooterId: shooter.id,
+        targetId: target.id,
+        damage: rules.fireDamage,
+        hpLeft: target.hp,
+      });
+    }
+  }
+
+  // 3. Eliminations.
+  for (const player of contenders) {
+    if (player.hp <= 0) {
+      player.alive = false;
+      events.push({ type: "eliminated", playerId: player.id });
+    }
+  }
+
+  // 4. Game over?
+  const survivors = next.players.filter((p) => p.alive);
+  const [onlySurvivor] = survivors;
+  if (survivors.length === 1 && onlySurvivor) {
+    finish(next, onlySurvivor.id, "last_standing");
+  } else if (survivors.length === 0) {
+    finish(next, null, "all_eliminated");
+  } else if (next.round >= rules.maxRounds) {
+    finish(next, null, "round_limit");
+  } else {
+    next.round += 1;
+  }
+
+  return { round: state.round, actions: resolved, events, state: next };
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+
+const OK: ValidationResult = { ok: true };
+
+function fail(code: ActionErrorCode): ValidationResult {
+  return { ok: false, code };
+}
+
+function finish(state: GameState, winnerId: PlayerId | null, reason: GameState["endReason"]): void {
+  state.status = "finished";
+  state.winnerId = winnerId;
+  state.endReason = reason;
+}
