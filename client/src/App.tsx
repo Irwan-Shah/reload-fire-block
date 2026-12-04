@@ -12,7 +12,20 @@ import {
 } from "@rfb/shared";
 import { socket } from "./socket";
 
-const ICON: Record<string, string> = { reload: "🔋", fire: "🔫", block: "🛡️", none: "💤" };
+const ICON: Record<string, string> = {
+  reload: "🔋",
+  fire: "🔫",
+  block: "🛡️",
+  double_fire: "🔫🔫",
+  split_fire: "🔫🔫",
+  double_block: "🛡️🛡️",
+  none: "💤",
+};
+const LABEL: Record<string, string> = {
+  double_fire: "double shot",
+  split_fire: "split shot",
+  double_block: "block 2",
+};
 const EVENT_MS = 700;
 
 type Phase = "lobby" | "waiting" | "choosing" | "revealing" | "over";
@@ -193,8 +206,11 @@ export function App() {
           <div className="picks">
             <Pick icon="🔋" label="Reload" hint="+1 ammo" disabled={!legal.reload || !!myPick} active={myPick?.type === "reload"} onClick={() => pick({ type: "reload" })} />
             <Pick icon="🔫" label="Fire" hint="costs 1 ammo" disabled={!legal.fireTargets.includes(opp.id) || !!myPick} active={myPick?.type === "fire"} onClick={() => pick({ type: "fire", targetId: opp.id })} />
-            <Pick icon="🛡️" label="Block" hint={`max ${game.rules.maxConsecutiveBlocks} in a row`} disabled={!legal.block || !!myPick} active={myPick?.type === "block"} onClick={() => pick({ type: "block" })} />
+            <Pick icon="🛡️" label="Block" hint="stops 1 bullet" disabled={!legal.block || !!myPick} active={myPick?.type === "block"} onClick={() => pick({ type: "block" })} />
+            <Pick icon="🔫🔫" label="Double shot" hint={`costs ${game.rules.doubleFireCost} ammo`} disabled={!legal.doubleFireTargets.includes(opp.id) || !!myPick} active={myPick?.type === "double_fire"} onClick={() => pick({ type: "double_fire", targetId: opp.id })} />
+            <Pick icon="🛡️🛡️" label="Block 2" hint="stops double shot only" disabled={!legal.doubleBlock || !!myPick} active={myPick?.type === "double_block"} onClick={() => pick({ type: "double_block" })} />
           </div>
+          <p className="muted small">Blocks: max {game.rules.maxConsecutiveBlocks} in a row (Block and Block 2 share the limit).</p>
           <p className="status">
             {myPick ? "Locked in ✔" : "Choose your move…"} · {oppLocked ? `${opp.name} locked in ✔` : `${opp.name} is thinking…`}
           </p>
@@ -257,7 +273,7 @@ function RevealCard({ who, action }: { who: string; action?: ResolvedAction }) {
     <div className="flip">
       <div className="icon big">{ICON[t]}</div>
       <div>{who}</div>
-      <small>{t === "none" ? "no move (timed out)" : t}</small>
+      <small>{t === "none" ? "no move (timed out)" : (LABEL[t] ?? t)}</small>
     </div>
   );
 }
@@ -269,9 +285,10 @@ function describe(e: RoundEvent, g: GameState, myId: string, r: RoundResult): st
   switch (e.type) {
     case "reloaded": return `🔋 ${n(e.playerId)} reload${isYou(e.playerId) ? "" : "s"} (ammo ${e.ammo})`;
     case "blocked": return `🛡️ ${n(e.playerId)} block${isYou(e.playerId) ? "" : "s"}`;
+    case "double_blocked": return `🛡️🛡️ ${n(e.playerId)} block${isYou(e.playerId) ? "" : "s"} double`;
     case "idle": return `💤 ${n(e.playerId)} did nothing`;
-    case "fired": return `🔫 ${n(e.shooterId)} fire${isYou(e.shooterId) ? "" : "s"} at ${n(e.targetId)}`;
-    case "shot_blocked": return `🛡️ Shot at ${n(e.targetId)} blocked!`;
+    case "fired": return `${e.bullets === 2 ? "🔫🔫" : "🔫"} ${n(e.shooterId)} fire${isYou(e.shooterId) ? "" : "s"} ${e.bullets === 2 ? "2 bullets " : ""}at ${n(e.targetId)}`;
+    case "shot_blocked": return `🛡️ ${e.bullets === 2 ? "Double shot" : "Shot"} at ${n(e.targetId)} blocked!`;
     case "hit": return `💥 ${n(e.targetId)} ${isYou(e.targetId) ? "are" : "is"} hit (HP ${e.hpLeft})`;
     case "eliminated": return `☠️ ${n(e.playerId)} ${isYou(e.playerId) ? "are" : "is"} eliminated`;
   }
@@ -289,7 +306,8 @@ function Rules() {
       <summary>How to play</summary>
       <ul>
         <li>Each round you have a few seconds to secretly pick a move. Both reveal together.</li>
-        <li>🔋 Reload: +1 ammo (max 3). 🔫 Fire: spend 1 ammo to hit your opponent. 🛡️ Block: stops a shot (max 2 in a row).</li>
+        <li>🔋 Reload: +1 ammo (max 3). 🔫 Fire: spend 1 ammo to hit your opponent. 🛡️ Block: stops a single bullet (max 2 in a row).</li>
+        <li>🔫🔫 Double shot: spend 2 ammo. A regular Block can't stop it, only 🛡️🛡️ Block 2 can. Block 2 does NOT stop single bullets.</li>
         <li>Both fire = both hit. Miss the timer = you do nothing and are unprotected.</li>
         <li>One hit and you're out. Last one standing wins.</li>
       </ul>

@@ -55,7 +55,10 @@ client/                 React + Vite (plain CSS)
 | Starting HP / ammo | 1 / 0 |
 | Reload | +1 ammo, max 3 (not allowed when full) |
 | Fire | costs 1 ammo, one target, 1 damage |
-| Block | free, stops every shot at you, max 2 rounds in a row |
+| Block | free, stops single bullets only, max 2 rounds in a row |
+| Double shot | costs 2 ammo, 2 bullets at one target, same damage as a hit. Only Block 2 stops it |
+| Split shot | costs 2 ammo, 1 bullet at each of 2 different targets (3+ players). Each is a single bullet, so Block stops it |
+| Block 2 | free, stops double shots only (single bullets still hit). Shares the block streak limit with Block |
 | Mutual fire | both players are hit |
 | No move in time | counts as "none": no ammo, no protection |
 | Win | last player standing; all remaining die together = draw; round 30 = draw |
@@ -68,7 +71,7 @@ All numbers live in `shared/src/rules.ts`. After changing one, run
 ```ts
 createGame(players, ruleOverrides?)       // -> GameState
 validateAction(state, playerId, action)   // -> { ok: true } | { ok: false, code }
-getLegalActions(state, playerId)          // -> { reload, block, fireTargets }
+getLegalActions(state, playerId)          // -> { reload, block, fireTargets, doubleFireTargets, splitFirePairs, doubleBlock }
 resolveRound(state, actions)              // -> { round, actions, events, state }
 ```
 

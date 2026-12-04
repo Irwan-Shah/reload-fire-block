@@ -30,7 +30,10 @@ function legalList(state: GameState, me: PlayerId): Action[] {
   const list: Action[] = [];
   if (legal.reload) list.push({ type: "reload" });
   if (legal.block) list.push({ type: "block" });
+  if (legal.doubleBlock) list.push({ type: "double_block" });
   for (const t of legal.fireTargets) list.push({ type: "fire", targetId: t });
+  for (const t of legal.doubleFireTargets) list.push({ type: "double_fire", targetId: t });
+  for (const pair of legal.splitFirePairs) list.push({ type: "split_fire", targetIds: pair });
   return list;
 }
 
@@ -49,6 +52,7 @@ const BOTS: Record<string, Bot> = {
   /** Fires whenever it can, otherwise reloads (or blocks if full). */
   aggro: (s, me, r) => {
     const legal = getLegalActions(s, me);
+    if (legal.doubleFireTargets.length) return { type: "double_fire", targetId: pick(legal.doubleFireTargets, r) };
     if (legal.fireTargets.length) return { type: "fire", targetId: pick(legal.fireTargets, r) };
     return legal.reload ? { type: "reload" } : { type: "block" };
   },
@@ -57,7 +61,12 @@ const BOTS: Record<string, Bot> = {
   reader: (s, me, r) => {
     const legal = getLegalActions(s, me);
     const threats = s.players.filter((p) => p.alive && p.id !== me && p.ammo >= s.rules.fireCost);
-    if (threats.length && legal.block && r() < 0.5) return { type: "block" };
+    if (threats.length && r() < 0.5) {
+      // Guard with Block 2 against anyone who could double shoot, else plain block.
+      const doubleThreat = threats.some((p) => p.ammo >= s.rules.doubleFireCost);
+      if (doubleThreat && legal.doubleBlock && r() < 0.5) return { type: "double_block" };
+      if (legal.block) return { type: "block" };
+    }
     const armedTargets = legal.fireTargets.filter((t) => threats.some((p) => p.id === t));
     if (armedTargets.length && r() < 0.6) return { type: "fire", targetId: pick(armedTargets, r) };
     if (legal.reload) return { type: "reload" };

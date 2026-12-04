@@ -6,6 +6,8 @@ Reload · Fire · Block: a multiplayer reload/fire/block game (players secretly 
 
 Engine (`shared/`), server (`server/`, Node + Socket.IO) and client (`client/`, React + Vite, plain CSS, no Tailwind) exist. Two-player online rooms with a per-round timer (`ROUND_SECONDS`, default 10) and simultaneous reveal; the server holds choices secret until reveal and reveals early if both lock in. `npm run build` builds the client; `npm start` runs the server (port 8080) and serves `client/dist`. Server is in-memory; a disconnect ends the room.
 
+Double bullets: with 2+ ammo a player can `double_fire` (2 bullets, one target, only `double_block` stops it) or `split_fire` (one single bullet at each of two targets, 3+ players). `block` stops single bullets only; `double_block` stops double shots only. Both blocks share one `blockStreak`. The client UI is 2-player, so it exposes Double shot and Block 2 but not Split shot.
+
 ## Layout
 
 npm workspaces monorepo (Node 20+, ESM, TypeScript). Workspaces: `shared` (`@rfb/shared`), `server`, `client`. Event contract is `shared/src/protocol.ts`.

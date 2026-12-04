@@ -21,6 +21,8 @@ export interface Rules {
   maxAmmo: number;
   fireCost: number;
   fireDamage: number;
+  /** Ammo spent by a double shot or a split shot (two bullets). */
+  doubleFireCost: number;
   /** Anti-stall: a player may block at most this many rounds in a row. */
   maxConsecutiveBlocks: number;
   /** Anti-stall: the game ends in a draw after this many rounds. */
@@ -36,7 +38,13 @@ export interface Rules {
 export type Action =
   | { type: "reload" }
   | { type: "block" }
-  | { type: "fire"; targetId: PlayerId };
+  | { type: "fire"; targetId: PlayerId }
+  /** Two bullets at one target. Only `double_block` stops it. */
+  | { type: "double_fire"; targetId: PlayerId }
+  /** One bullet at each of two different targets (each a normal single shot). */
+  | { type: "split_fire"; targetIds: [PlayerId, PlayerId] }
+  /** Stops double shots only. Single bullets still hit. */
+  | { type: "double_block" };
 
 export type ActionType = Action["type"];
 
@@ -93,7 +101,8 @@ export type ActionErrorCode =
   | "NOT_ENOUGH_AMMO"
   | "INVALID_TARGET"
   | "AMMO_FULL"
-  | "BLOCK_LIMIT";
+  | "BLOCK_LIMIT"
+  | "SAME_TARGET";
 
 export type ValidationResult = { ok: true } | { ok: false; code: ActionErrorCode };
 
@@ -103,6 +112,11 @@ export interface LegalActions {
   block: boolean;
   /** Ids of players this player may fire at (empty = cannot fire). */
   fireTargets: PlayerId[];
+  /** Ids this player may double-shoot (empty = cannot). */
+  doubleFireTargets: PlayerId[];
+  /** Pairs of ids this player may split-shoot (empty = cannot). */
+  splitFirePairs: [PlayerId, PlayerId][];
+  doubleBlock: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -117,10 +131,18 @@ export interface LegalActions {
 export type RoundEvent =
   | { type: "reloaded"; playerId: PlayerId; ammo: number }
   | { type: "blocked"; playerId: PlayerId }
+  | { type: "double_blocked"; playerId: PlayerId }
   | { type: "idle"; playerId: PlayerId }
-  | { type: "fired"; shooterId: PlayerId; targetId: PlayerId }
-  | { type: "shot_blocked"; shooterId: PlayerId; targetId: PlayerId }
-  | { type: "hit"; shooterId: PlayerId; targetId: PlayerId; damage: number; hpLeft: number }
+  | { type: "fired"; shooterId: PlayerId; targetId: PlayerId; bullets: 1 | 2 }
+  | { type: "shot_blocked"; shooterId: PlayerId; targetId: PlayerId; bullets: 1 | 2 }
+  | {
+      type: "hit";
+      shooterId: PlayerId;
+      targetId: PlayerId;
+      bullets: 1 | 2;
+      damage: number;
+      hpLeft: number;
+    }
   | { type: "eliminated"; playerId: PlayerId };
 
 export interface RoundResult {

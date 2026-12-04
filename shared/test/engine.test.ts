@@ -6,6 +6,7 @@ import {
   getLegalActions,
   resolveRound,
   validateAction,
+  type Action,
   type GameState,
   type PlayerState,
   type Rules,
@@ -18,6 +19,9 @@ import {
 const RELOAD = { type: "reload" } as const;
 const BLOCK = { type: "block" } as const;
 const fire = (targetId: string) => ({ type: "fire", targetId }) as const;
+const BLOCK2 = { type: "double_block" } as const;
+const double = (targetId: string) => ({ type: "double_fire", targetId }) as const;
+const split = (a: string, b: string): Action => ({ type: "split_fire", targetIds: [a, b] });
 
 function game(n = 2, rules: Partial<Rules> = {}): GameState {
   const names = ["Aisyah", "Ben", "Chong", "Devi", "Eli", "Farah"];
@@ -122,7 +126,31 @@ describe("validateAction", () => {
 
 describe("getLegalActions", () => {
   it("on round 1 only allows reload and block", () => {
-    expect(getLegalActions(game(3), "a")).toEqual({ reload: true, block: true, fireTargets: [] });
+    expect(getLegalActions(game(3), "a")).toEqual({
+      reload: true,
+      block: true,
+      fireTargets: [],
+      doubleFireTargets: [],
+      splitFirePairs: [],
+      doubleBlock: true,
+    });
+  });
+
+  it("offers double shots and split pairs only with enough ammo and targets", () => {
+    const one = patch(game(3), { a: { ammo: 1 } });
+    expect(getLegalActions(one, "a")).toMatchObject({ doubleFireTargets: [], splitFirePairs: [] });
+
+    const two = patch(game(3), { a: { ammo: 2 } });
+    expect(getLegalActions(two, "a")).toMatchObject({
+      doubleFireTargets: ["b", "c"],
+      splitFirePairs: [["b", "c"]],
+    });
+
+    const duel = patch(game(2), { a: { ammo: 2 } });
+    expect(getLegalActions(duel, "a")).toMatchObject({
+      doubleFireTargets: ["b"],
+      splitFirePairs: [],
+    });
   });
 
   it("lists every living opponent as a fire target", () => {
@@ -165,7 +193,7 @@ describe("resolveRound", () => {
     const { state, events } = resolveRound(g, { a: fire("b"), b: BLOCK });
     expect(player(state, "a").ammo).toBe(0);
     expect(player(state, "b")).toMatchObject({ alive: true, hp: 1 });
-    expect(events).toContainEqual({ type: "shot_blocked", shooterId: "a", targetId: "b" });
+    expect(events).toContainEqual({ type: "shot_blocked", shooterId: "a", targetId: "b", bullets: 1 });
     expect(state.status).toBe("playing");
   });
 
@@ -260,5 +288,107 @@ describe("resolveRound", () => {
     const g = patch(game(4), { a: { ammo: 2 }, b: { ammo: 1 } });
     const actions = { a: fire("c"), b: fire("a"), c: BLOCK, d: RELOAD } as const;
     expect(resolveRound(g, actions)).toEqual(resolveRound(g, actions));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Double bullets: double shot, split shot, double block
+// ---------------------------------------------------------------------------
+
+describe("double bullets", () => {
+  const armed = (n = 2, ammo = 2) => patch(game(n), { a: { ammo } });
+
+  it("block matrix: double shot beats block, double block beats double shot", () => {
+    const vsBlock = resolveRound(armed(), { a: double("b"), b: BLOCK });
+    expect(player(vsBlock.state, "b").alive).toBe(false);
+    expect(vsBlock.events).toContainEqual(
+      expect.objectContaining({ type: "hit", shooterId: "a", targetId: "b", bullets: 2 }),
+    );
+
+    const vsBlock2 = resolveRound(armed(), { a: double("b"), b: BLOCK2 });
+    expect(player(vsBlock2.state, "b").alive).toBe(true);
+    expect(vsBlock2.events).toContainEqual({
+      type: "shot_blocked",
+      shooterId: "a",
+      targetId: "b",
+      bullets: 2,
+    });
+  });
+
+  it("block matrix: a single shot beats double block, block beats a single shot", () => {
+    const vsBlock2 = resolveRound(armed(2, 1), { a: fire("b"), b: BLOCK2 });
+    expect(player(vsBlock2.state, "b").alive).toBe(false);
+
+    const vsBlock = resolveRound(armed(2, 1), { a: fire("b"), b: BLOCK });
+    expect(player(vsBlock.state, "b").alive).toBe(true);
+  });
+
+  it("a double shot costs doubleFireCost ammo and does fireDamage once", () => {
+    const g = patch(game(2, { startingHp: 3 }), { a: { ammo: 3 } });
+    const { state } = resolveRound(g, { a: double("b"), b: RELOAD });
+    expect(player(state, "a").ammo).toBe(1);
+    expect(player(state, "b").hp).toBe(2);
+  });
+
+  it("a double shot needs 2 ammo", () => {
+    expect(validateAction(armed(2, 1), "a", double("b"))).toMatchObject({ code: "NOT_ENOUGH_AMMO" });
+    expect(validateAction(armed(2, 2), "a", double("b"))).toEqual({ ok: true });
+  });
+
+  it("split shot hits two targets, each bullet judged as a single shot", () => {
+    const g = patch(game(3), { a: { ammo: 2 } });
+    const { state, events } = resolveRound(g, { a: split("b", "c"), b: BLOCK, c: RELOAD });
+    expect(player(state, "a").ammo).toBe(0);
+    expect(player(state, "b").alive).toBe(true); // regular block stops a split bullet
+    expect(player(state, "c").alive).toBe(false);
+    expect(events.filter((e) => e.type === "fired")).toHaveLength(2);
+  });
+
+  it("double block does not stop split bullets", () => {
+    const g = patch(game(3), { a: { ammo: 2 } });
+    const { state } = resolveRound(g, { a: split("b", "c"), b: BLOCK2, c: BLOCK2 });
+    expect(player(state, "b").alive).toBe(false);
+    expect(player(state, "c").alive).toBe(false);
+  });
+
+  it("split shot rejects the same target twice, self, and eliminated players", () => {
+    const g = patch(game(3), { a: { ammo: 2 }, c: { alive: false, hp: 0 } });
+    expect(validateAction(g, "a", split("b", "b"))).toMatchObject({ code: "SAME_TARGET" });
+    expect(validateAction(g, "a", split("b", "a"))).toMatchObject({ code: "INVALID_TARGET" });
+    expect(validateAction(g, "a", split("b", "c"))).toMatchObject({ code: "INVALID_TARGET" });
+    expect(validateAction(armed(3), "a", split("b", "c"))).toEqual({ ok: true });
+    expect(validateAction(armed(3, 1), "a", split("b", "c"))).toMatchObject({
+      code: "NOT_ENOUGH_AMMO",
+    });
+  });
+
+  it("block and double block share one streak and the same limit", () => {
+    const g = patch(game(), { a: { blockStreak: DEFAULT_RULES.maxConsecutiveBlocks } });
+    expect(validateAction(g, "a", BLOCK2)).toMatchObject({ code: "BLOCK_LIMIT" });
+
+    const next = resolveRound(game(), { a: BLOCK, b: RELOAD }).state;
+    const again = resolveRound(next, { a: BLOCK2, b: RELOAD }).state;
+    expect(player(again, "a").blockStreak).toBe(2);
+    expect(validateAction(again, "a", BLOCK)).toMatchObject({ code: "BLOCK_LIMIT" });
+  });
+
+  it("emits all fired events before any outcome, in a meaningful order", () => {
+    const g = patch(game(3), { a: { ammo: 2 }, b: { ammo: 1 } });
+    const { events } = resolveRound(g, { a: split("b", "c"), b: fire("c"), c: RELOAD });
+    const kinds = events.map((e) => e.type);
+    expect(kinds.lastIndexOf("fired")).toBeLessThan(kinds.indexOf("hit"));
+    expect(kinds.indexOf("hit")).toBeLessThan(kinds.indexOf("eliminated"));
+  });
+
+  it("rule validation: doubleFireCost must fit maxAmmo and exceed fireCost", () => {
+    expect(() => game(2, { maxAmmo: 1, fireCost: 1 })).toThrow();
+    expect(() => game(2, { doubleFireCost: 1 })).toThrow(/greater than fireCost/);
+  });
+
+  it("submission order never matters", () => {
+    const g = patch(game(3), { a: { ammo: 2 }, b: { ammo: 1 } });
+    const one = resolveRound(g, { a: split("b", "c"), b: fire("c"), c: BLOCK });
+    const two = resolveRound(g, { c: BLOCK, b: fire("c"), a: split("b", "c") });
+    expect(one).toEqual(two);
   });
 });
