@@ -4,13 +4,11 @@ Reload · Fire · Block: a multiplayer reload/fire/block game (players secretly 
 
 ## Current state
 
-Only the game engine exists. `server/` (Node.js + Socket.IO) and `client/` (React + Vite + Tailwind) are planned but **not created yet**. Don't assume they exist.
-
-`Dockerfile` and `.vscode/launch.json` anticipate the future app (port 8080, `npm run build`, `npm start`). Those scripts are not defined in the root `package.json`, so the Docker build will currently fail.
+Engine (`shared/`), server (`server/`, Node + Socket.IO) and client (`client/`, React + Vite, plain CSS, no Tailwind) exist. Two-player online rooms with a per-round timer (`ROUND_SECONDS`, default 10) and simultaneous reveal; the server holds choices secret until reveal and reveals early if both lock in. `npm run build` builds the client; `npm start` runs the server (port 8080) and serves `client/dist`. Server is in-memory; a disconnect ends the room.
 
 ## Layout
 
-npm workspaces monorepo (Node 20+, ESM, TypeScript). Only workspace: `shared` (`@rfb/shared`).
+npm workspaces monorepo (Node 20+, ESM, TypeScript). Workspaces: `shared` (`@rfb/shared`), `server`, `client`. Event contract is `shared/src/protocol.ts`.
 
 - `shared/src/types.ts`: `GameState`, `Action`, `RoundEvent`, error codes, `Rules`.
 - `shared/src/rules.ts`: `DEFAULT_RULES` and `makeRules()` (validates overrides). Every tunable number lives here.
