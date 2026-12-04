@@ -3,12 +3,18 @@
   "private": true,
   "description": "Malaysian-inspired multiplayer reload / fire / block game",
   "workspaces": [
-    "shared"
+    "shared",
+    "server",
+    "client"
   ],
   "scripts": {
     "test": "npm run test -w shared",
-    "typecheck": "npm run typecheck -w shared",
+    "typecheck": "npm run typecheck -w shared && npm run typecheck -w server && npm run typecheck -w client",
     "play": "npm run play -w shared --",
-    "simulate": "npm run simulate -w shared --"
+    "simulate": "npm run simulate -w shared --",
+    "dev:server": "npm run dev -w server",
+    "dev:client": "npm run dev -w client",
+    "build": "npm run build -w client",
+    "start": "npm start -w server"
   }
 }
