@@ -13,6 +13,8 @@ import {
   alivePlayers,
   createGame,
   getLegalActions,
+  legalList,
+  pick,
   resolveRound,
   type Action,
   type ActionMap,
@@ -22,17 +24,6 @@ import {
 } from "../src/index.js";
 
 type Bot = (state: GameState, me: PlayerId, rand: () => number) => Action;
-
-const pick = <T>(xs: T[], rand: () => number): T => xs[Math.floor(rand() * xs.length)]!;
-
-function legalList(state: GameState, me: PlayerId): Action[] {
-  const legal = getLegalActions(state, me);
-  const list: Action[] = [];
-  if (legal.reload) list.push({ type: "reload" });
-  if (legal.block) list.push({ type: "block" });
-  for (const t of legal.fireTargets) list.push({ type: "fire", targetId: t });
-  return list;
-}
 
 const BOTS: Record<string, Bot> = {
   /** Any legal move, uniformly. */

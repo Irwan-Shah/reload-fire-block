@@ -262,3 +262,6 @@ input:focus { outline: none; border-color: var(--ink-you); background: #fff; }
 
 .copy { justify-self: start; }
 .room-code { user-select: all; }
+
+.start { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.start-note { font-size: 0.9rem; margin-top: -8px; }

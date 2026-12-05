@@ -17,3 +17,4 @@ export type {
   RoundStart,
   ServerToClientEvents,
 } from "./protocol.js";
+export { habitBot, habitOf, legalList, pick, type Habit, type Rand } from "./bots.js";

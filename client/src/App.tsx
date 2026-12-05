@@ -10,6 +10,7 @@ import {
   type RoundEvent,
   type RoundResult,
 } from "@rfb/shared";
+import { BotRoom, YOU, type Handlers } from "./botRoom";
 import { socket } from "./socket";
 
 const EVENT_MS = 700;
@@ -34,6 +35,9 @@ export function App() {
   const [shownEvents, setShownEvents] = useState(0);
   const [rematchSent, setRematchSent] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
+  const [mode, setMode] = useState<"online" | "bot">("online");
+  const bot = useRef<BotRoom | null>(null);
+  const handlers = useRef<Handlers | null>(null);
   const timers = useRef<number[]>([]);
 
   const clearTimers = () => {
@@ -53,11 +57,12 @@ export function App() {
     const onConnect = () => setMyId(socket.id ?? "");
     if (socket.connected) onConnect();
     socket.on("connect", onConnect);
-    socket.on("room", (info) => {
-      setRoom(info);
-      setPhase((p) => (p === "lobby" ? "waiting" : p));
-    });
-    socket.on("round_start", (p) => {
+    const on: Handlers = {
+      room: (info) => {
+        setRoom(info);
+        setPhase((p) => (p === "lobby" ? "waiting" : p));
+      },
+      round_start: (p) => {
       clearTimers();
       setGame(p.state);
       setRound(p.round);
@@ -69,11 +74,11 @@ export function App() {
       setRematchSent(false);
       setError("");
       setPhase("choosing");
-    });
-    socket.on("locked", (id) => {
-      if (id !== socket.id) setOppLocked(true);
-    });
-    socket.on("round_result", (r) => {
+      },
+      locked: (id) => {
+        if (id !== socket.id && id !== YOU) setOppLocked(true);
+      },
+      round_result: (r) => {
       clearTimers();
       setResult(r);
       setShownEvents(0);
@@ -88,10 +93,15 @@ export function App() {
           if (r.state.status === "finished") setPhase("over");
         }, (r.events.length + 1) * EVENT_MS),
       );
-    });
-    socket.on("opponent_left", () => reset("Your opponent left the game."));
+      },
+      opponent_left: () => reset("Your opponent left the game."),
+    };
+    handlers.current = on;
+    // The bot room calls `on` directly; the socket gets the same handlers.
+    for (const [event, fn] of Object.entries(on)) socket.on(event as keyof Handlers, fn as never);
     return () => {
       socket.removeAllListeners();
+      bot.current?.stop();
       clearTimers();
     };
   }, []);
@@ -132,15 +142,38 @@ export function App() {
     saveName();
     socket.emit("join", codeInput, name, (r) => (r.ok ? setError("") : setError(r.error)));
   };
+  const playBot = () => {
+    saveName();
+    setMode("bot");
+    // Reuse the room across games so the bot remembers your habits for the whole visit.
+    bot.current ??= new BotRoom(handlers.current!, name.trim() || "You");
+    bot.current.start();
+  };
   const pick = (action: Action) => {
     if (myPick) return;
     setMyPick(action);
-    socket.emit("submit", round, action, (r) => {
+    const ack = (r: { ok: boolean; error?: string }) => {
       if (!r.ok) {
         setMyPick(null);
-        setError(r.error);
+        setError(r.error ?? "");
       }
-    });
+    };
+    if (mode === "bot") bot.current!.submit(round, action, ack);
+    else socket.emit("submit", round, action, ack);
+  };
+  const rematch = () => {
+    setRematchSent(true);
+    if (mode === "bot") bot.current!.rematch();
+    else socket.emit("rematch");
+  };
+  const leave = () => {
+    if (mode === "bot") bot.current?.stop();
+    else {
+      socket.disconnect();
+      socket.connect();
+    }
+    setMode("online");
+    reset();
   };
 
   // ---- Lobby / waiting ----
@@ -159,7 +192,11 @@ export function App() {
               <span>Your name</span>
               <input maxLength={16} value={name} onChange={(e) => setName(e.target.value)} autoComplete="nickname" />
             </label>
-            <button className="btn btn-ink" onClick={create}>Create a room</button>
+            <div className="start">
+              <button className="btn btn-ink" onClick={create}>Create a room</button>
+              <button className="btn" onClick={playBot}>Practice vs bot</button>
+            </div>
+            <p className="quiet start-note">The bot learns your habits as you play, so switch things up.</p>
             <form
               className="join"
               onSubmit={(e) => {
@@ -198,15 +235,16 @@ export function App() {
   }
 
   if (!game) return null;
-  const me = getPlayer(game, myId);
-  const opp = game.players.find((p) => p.id !== myId);
+  const meId = mode === "bot" ? YOU : myId;
+  const me = getPlayer(game, meId);
+  const opp = game.players.find((p) => p.id !== meId);
   if (!me || !opp) return null;
 
-  const legal = getLegalActions(game, myId);
+  const legal = getLegalActions(game, meId);
   const remaining = Math.max(0, deadline - now);
   const secs = Math.ceil(remaining / 1000);
   const choosing = phase === "choosing";
-  const myAction = result?.actions[myId];
+  const myAction = result?.actions[meId];
   const oppAction = result?.actions[opp.id];
   const revealed = phase === "revealing" || phase === "over";
   const canFire = legal.fireTargets.includes(opp.id);
@@ -216,7 +254,7 @@ export function App() {
     <main className="sheet game">
       <header className="top">
         <span>Round {round} of {game.rules.maxRounds}</span>
-        <span className="quiet">Room {room?.code}</span>
+        <span className="quiet">{mode === "bot" ? "Practice vs bot" : `Room ${room?.code}`}</span>
       </header>
 
       <div className="arena">
@@ -261,8 +299,8 @@ export function App() {
           </div>
           <ol className="log">
             {result.events.slice(0, shownEvents).map((e, i) => (
-              <li key={i} className={`ev-${e.type} ${actorOf(e) === myId ? "ink-you" : "ink-them"}`}>
-                {describe(e, game, myId)}
+              <li key={i} className={`ev-${e.type} ${actorOf(e) === meId ? "ink-you" : "ink-them"}`}>
+                {describe(e, game, meId)}
               </li>
             ))}
           </ol>
@@ -272,15 +310,15 @@ export function App() {
       {phase === "over" && (
         <section className="over">
           <Overprint
-            className={`verdict ${game.winnerId === myId ? "won" : game.winnerId ? "lost" : "draw"}`}
-            text={game.winnerId === myId ? "You win" : game.winnerId ? `${opp.name} wins` : "Draw"}
+            className={`verdict ${game.winnerId === meId ? "won" : game.winnerId ? "lost" : "draw"}`}
+            text={game.winnerId === meId ? "You win" : game.winnerId ? `${opp.name} wins` : "Draw"}
           />
           <p className="quiet">{endText(game)}</p>
           <div className="over-actions">
-            <button className="btn btn-ink" onClick={() => { setRematchSent(true); socket.emit("rematch"); }} disabled={rematchSent}>
+            <button className="btn btn-ink" onClick={rematch} disabled={rematchSent}>
               {rematchSent ? `Waiting for ${opp.name}` : "Play again"}
             </button>
-            <button className="btn" onClick={() => { socket.disconnect(); socket.connect(); reset(); }}>Leave room</button>
+            <button className="btn" onClick={leave}>{mode === "bot" ? "Back to menu" : "Leave room"}</button>
           </div>
         </section>
       )}
