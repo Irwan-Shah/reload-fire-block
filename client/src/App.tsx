@@ -36,6 +36,8 @@ export function App() {
   const [rematchSent, setRematchSent] = useState(false);
   const [copied, setCopied] = useState<"" | "ok" | "fail">("");
   const [mode, setMode] = useState<"online" | "bot">("online");
+  // Whether we can reach the game server. Emits made while offline are buffered silently, so the lobby needs to say so.
+  const [serverUp, setServerUp] = useState(socket.connected);
   const bot = useRef<BotRoom | null>(null);
   const handlers = useRef<Handlers | null>(null);
   const timers = useRef<number[]>([]);
@@ -54,9 +56,14 @@ export function App() {
   };
 
   useEffect(() => {
-    const onConnect = () => setMyId(socket.id ?? "");
+    const onConnect = () => {
+      setMyId(socket.id ?? "");
+      setServerUp(true);
+    };
     if (socket.connected) onConnect();
     socket.on("connect", onConnect);
+    socket.on("disconnect", () => setServerUp(false));
+    socket.on("connect_error", () => setServerUp(false));
     const on: Handlers = {
       room: (info) => {
         setRoom(info);
@@ -193,7 +200,7 @@ export function App() {
               <input maxLength={16} value={name} onChange={(e) => setName(e.target.value)} autoComplete="nickname" />
             </label>
             <div className="start">
-              <button className="btn btn-ink" onClick={create}>Create a room</button>
+              <button className="btn btn-ink" onClick={create} disabled={!serverUp}>Create a room</button>
               <button className="btn" onClick={playBot}>Practice vs bot</button>
             </div>
             <p className="quiet start-note">The bot learns your habits as you play, so switch things up.</p>
@@ -214,9 +221,14 @@ export function App() {
                   aria-label="Room code"
                 />
               </label>
-              <button className="btn" type="submit" disabled={codeInput.length !== 4}>Join</button>
+              <button className="btn" type="submit" disabled={codeInput.length !== 4 || !serverUp}>Join</button>
             </form>
-            {error && <p className="error" role="alert">{error}</p>}
+            {!serverUp && (
+              <p className="error" role="alert">
+                Can't reach the game server, so online rooms are unavailable. Start it with npm run dev:server. Practice vs bot still works.
+              </p>
+            )}
+            {error &&<p className="error" role="alert">{error}</p>}
             <Rules />
           </div>
         ) : (
