@@ -15,6 +15,7 @@ import {
   getLegalActions,
   legalList,
   pick,
+  readerBot,
   resolveRound,
   type Action,
   type ActionMap,
@@ -46,21 +47,7 @@ const BOTS: Record<string, Bot> = {
     return legal.reload ? { type: "reload" } : { type: "block" };
   },
 
-  /** Fires at anyone who has ammo; blocks if threatened; otherwise reloads. */
-  reader: (s, me, r) => {
-    const legal = getLegalActions(s, me);
-    const threats = s.players.filter((p) => p.alive && p.id !== me && p.ammo >= s.rules.fireCost);
-    if (threats.length && r() < 0.5) {
-      // Guard with Block 2 against anyone who could double shoot, else a plain block.
-      const heavy = threats.some((p) => p.ammo >= s.rules.doubleFireCost);
-      if (heavy && legal.doubleBlock && r() < 0.5) return { type: "double_block" };
-      if (legal.block) return { type: "block" };
-    }
-    const armedTargets = legal.fireTargets.filter((t) => threats.some((p) => p.id === t));
-    if (armedTargets.length && r() < 0.6) return { type: "fire", targetId: pick(armedTargets, r) };
-    if (legal.reload) return { type: "reload" };
-    return pick(legalList(s, me), r);
-  },
+  reader: readerBot,
 };
 
 /** Small seeded RNG (mulberry32) so runs are reproducible. */
