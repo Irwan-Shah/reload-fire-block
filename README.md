@@ -4,9 +4,10 @@ A Malaysian-inspired multiplayer browser game: a rock-paper-scissors-style
 showdown where players secretly choose to **reload**, **fire** or **block**
 each round.
 
-**Status:** engine, Socket.IO server and React client are in place. Two
-players can play online: each round both pick in secret within a time limit
-(default 10s) and the choices are revealed together.
+**Status:** engine, Socket.IO server and React client are in place. Two to
+four players can play online: the host starts the game from the lobby, each
+round everyone picks in secret within a time limit (default 10s) and the
+choices are revealed together. You can also practise against a bot.
 
 ## Quick start
 
@@ -51,12 +52,18 @@ client/                 React + Vite (plain CSS)
 
 | Rule | Value |
 |---|---|
-| Players | 2–6 |
+| Players | 2–6 in the engine, 2–4 per online room |
 | Starting HP / ammo | 1 / 0 |
 | Reload | +1 ammo, max 3 (not allowed when full) |
 | Fire | costs 1 ammo, one target, 1 damage |
-| Block | free, stops every shot at you, max 2 rounds in a row |
-| Mutual fire | both players are hit |
+| Double shot | costs 2 ammo, 2 bullets at one target, same damage as a hit |
+| Split shot | costs 2 ammo, 1 bullet at each of 2 different targets (needs 3+ players) |
+| Shots at each other | bullets two players fire at each other collide and cancel one-for-one: 1 vs 1 or 2 vs 2 = nobody hurt; 2 vs 1 = the leftover bullet hits |
+| Pile-up | bullets from different players at the same target add up (two singles = 2 bullets) |
+| Block | free, stops a pile of exactly 1 bullet, max 2 rounds in a row |
+| Block 2 | free, stops a pile of exactly 2 bullets (a single goes through). Shares the streak limit with Block |
+| 3+ bullets | nothing stops them |
+| Leaving mid-game | you are eliminated and the others carry on |
 | No move in time | counts as "none": no ammo, no protection |
 | Win | last player standing; all remaining die together = draw; round 30 = draw |
 
@@ -68,7 +75,8 @@ All numbers live in `shared/src/rules.ts`. After changing one, run
 ```ts
 createGame(players, ruleOverrides?)       // -> GameState
 validateAction(state, playerId, action)   // -> { ok: true } | { ok: false, code }
-getLegalActions(state, playerId)          // -> { reload, block, fireTargets }
+getLegalActions(state, playerId)          // -> { reload, block, fireTargets, doubleFireTargets, splitFirePairs, doubleBlock }
+forfeitPlayer(state, playerId)            // -> GameState (a player left; server calls this on disconnect)
 resolveRound(state, actions)              // -> { round, actions, events, state }
 ```
 

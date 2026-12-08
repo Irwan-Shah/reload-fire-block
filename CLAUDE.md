@@ -4,7 +4,13 @@ Reload · Fire · Block: a multiplayer reload/fire/block game (players secretly 
 
 ## Current state
 
-Engine (`shared/`), server (`server/`, Node + Socket.IO) and client (`client/`, React + Vite, plain CSS, no Tailwind) exist. Two-player online rooms with a per-round timer (`ROUND_SECONDS`, default 10) and simultaneous reveal; the server holds choices secret until reveal and reveals early if both lock in. `npm run build` builds the client; `npm start` runs the server (port 8080) and serves `client/dist`. Server is in-memory; a disconnect ends the room.
+Engine (`shared/`), server (`server/`, Node + Socket.IO) and client (`client/`, React + Vite, plain CSS, no Tailwind) exist. Online rooms of 2 to 4 players (`MAX_ROOM_PLAYERS`) with a per-round timer (`ROUND_SECONDS`, default 10) and simultaneous reveal; the server holds choices secret until reveal and reveals early once every living player has locked in. The room creator is the host and starts the game from the lobby. A player who disconnects mid-game is eliminated with `forfeitPlayer` and the rest carry on; a host leaving the lobby closes the room. The server pauses between rounds long enough to play back the round's events (`EVENT_MS` each). `npm run build` builds the client; `npm start` runs the server (port 8080) and serves `client/dist`. Server is in-memory. "Practice vs bot" runs in the browser (`client/src/botRoom.ts`, 1v1 only, `habitBot` in `shared/src/bots.ts`).
+
+Double bullets: with 2+ ammo (`doubleFireCost`) a player can `double_fire` (2 bullets at one target; only `double_block` stops it) or `split_fire` (one single bullet at each of two different targets; needs 3+ players). `block` stops a pile of exactly 1 bullet and `double_block` a pile of exactly 2, so a single bullet goes through Block 2. Both blocks share one `blockStreak`.
+
+Shot resolution (`resolveRound` step 2): bullets two players fire at each other collide one-for-one (`shots_collided`); equal amounts cancel, the bigger volley's leftover carries on. Only shots aimed at each other collide. What survives piles up per target across all shooters (`incoming` on `hit`/`shot_blocked`): Block stops a pile of exactly 1, Block 2 exactly 2, nothing stops 3+, and a block stops or fails for the whole pile. Each volley that lands deals `fireDamage`.
+
+Simulation (10k games, after collisions): draws fell from 34.9% to 0% in reader-vs-reader 1v1 and from 15.8% to 0.9% in 4-player random games; seats stay even; the double-favouring `aggro` bot beats `reader` 55% to 44%, an edge but not dominance. Known stall: two bots that always fire at each other cancel forever and hit the 30-round limit (draw). HP stays 1.
 
 ## Layout
 

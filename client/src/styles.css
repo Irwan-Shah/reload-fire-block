@@ -265,3 +265,27 @@ input:focus { outline: none; border-color: var(--ink-you); background: #fff; }
 
 .start { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .start-note { font-size: 0.9rem; margin-top: -8px; }
+
+/* waiting room */
+.roster { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-family: var(--display); font-weight: 800; font-size: 1.4rem; }
+.roster .quiet { font-family: var(--body); font-weight: 400; font-size: 0.9rem; }
+
+/* 3-4 players: two columns, you first */
+.arena.many .fighter { padding: 12px 16px 12px 0; border-left: 0; text-align: left; }
+.arena.many .fighter:nth-child(even) { padding: 12px 0 12px 16px; border-left: 2px solid var(--graphite); text-align: right; }
+.arena.many .fighter:nth-child(n + 3) { border-top: 2px solid var(--graphite); }
+.arena.many .fighter .meter { justify-content: flex-start; }
+.arena.many .fighter:nth-child(even) .meter { justify-content: flex-end; }
+.arena.many .fighter .meter-label { order: 0; }
+.arena.many .fighter:nth-child(even) .meter-label { order: 2; text-align: left; }
+
+/* choosing a target */
+.aim { display: grid; gap: 10px; padding: 14px; border: 2px dashed var(--ink-you); border-radius: 4px; }
+.aim-targets { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* reveal with 3+ players: one printed card each */
+.clash-grid { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 14px; }
+.clash-grid li { display: grid; justify-items: center; text-align: center; gap: 2px; animation: ink 250ms ease-out; }
+.clash-grid .glyph { width: 84px; height: 84px; }
+.clash-grid strong { font-family: var(--display); font-weight: 800; font-size: 1.2rem; }
+.clash-grid span { font-size: 0.85rem; color: var(--graphite); }

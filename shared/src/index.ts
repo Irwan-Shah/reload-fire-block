@@ -4,6 +4,7 @@ export {
   EngineError,
   alivePlayers,
   createGame,
+  forfeitPlayer,
   getLegalActions,
   getPlayer,
   resolveRound,
@@ -17,4 +18,5 @@ export type {
   RoundStart,
   ServerToClientEvents,
 } from "./protocol.js";
+export { EVENT_MS, MAX_ROOM_PLAYERS } from "./protocol.js";
 export { habitBot, habitOf, legalList, pick, type Habit, type Rand } from "./bots.js";

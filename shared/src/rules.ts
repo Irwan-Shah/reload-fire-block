@@ -12,6 +12,7 @@ export const DEFAULT_RULES: Readonly<Rules> = Object.freeze({
   maxAmmo: 3,
   fireCost: 1,
   fireDamage: 1,
+  doubleFireCost: 2,
   maxConsecutiveBlocks: 2,
   maxRounds: 30,
   minPlayers: 2,
@@ -27,6 +28,7 @@ export function makeRules(overrides: Partial<Rules> = {}): Rules {
     "maxAmmo",
     "fireCost",
     "fireDamage",
+    "doubleFireCost",
     "maxConsecutiveBlocks",
     "maxRounds",
     "minPlayers",
@@ -45,6 +47,12 @@ export function makeRules(overrides: Partial<Rules> = {}): Rules {
   }
   if (rules.fireCost > rules.maxAmmo) {
     throw new Error(`fireCost cannot exceed maxAmmo, or nobody could ever fire`);
+  }
+  if (rules.doubleFireCost > rules.maxAmmo) {
+    throw new Error(`doubleFireCost cannot exceed maxAmmo, or nobody could ever double fire`);
+  }
+  if (rules.doubleFireCost <= rules.fireCost) {
+    throw new Error(`doubleFireCost must be greater than fireCost`);
   }
   if (rules.minPlayers < 2 || rules.minPlayers > rules.maxPlayers) {
     throw new Error(`Need 2 <= minPlayers <= maxPlayers`);
