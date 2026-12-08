@@ -5,12 +5,16 @@ import { fileURLToPath } from "node:url";
 import express from "express";
 import { Server, type Socket } from "socket.io";
 import {
+  EVENT_MS,
+  MAX_ROOM_PLAYERS,
   createGame,
+  forfeitPlayer,
   resolveRound,
   validateAction,
   type ActionMap,
   type ClientToServerEvents,
   type GameState,
+  type RoomInfo,
   type RoomPlayer,
   type ServerToClientEvents,
 } from "@rfb/shared";
@@ -51,6 +55,16 @@ function newCode(): string {
   }
 }
 
+/** The host is whoever has been in the room longest. */
+function roomInfo(room: Room): RoomInfo {
+  return { code: room.code, players: room.players, hostId: room.players[0]?.id ?? "" };
+}
+
+/** Everyone still in the game has locked in (eliminated players don't pick). */
+function allAliveLocked(room: Room): boolean {
+  return !!room.game && room.game.players.filter((p) => p.alive).every((p) => room.actions[p.id]);
+}
+
 function clearTimer(room: Room) {
   if (room.timer) clearTimeout(room.timer);
   room.timer = null;
@@ -82,7 +96,9 @@ function reveal(room: Room) {
   if (result.state.status === "finished") {
     room.phase = "over";
   } else {
-    room.timer = setTimeout(() => startRound(room), REVEAL_MS);
+    // More players means a longer story, so give the client time to play all of it back.
+    const pause = Math.max(REVEAL_MS, (result.events.length + 1) * EVENT_MS + 1500);
+    room.timer = setTimeout(() => startRound(room), pause);
   }
 }
 
@@ -93,7 +109,7 @@ io.on("connection", (socket: GameSocket) => {
     room.players.push({ id: socket.id, name });
     socket.data.code = room.code;
     void socket.join(room.code);
-    io.to(room.code).emit("room", { code: room.code, players: room.players });
+    io.to(room.code).emit("room", roomInfo(room));
   };
 
   socket.on("create", (name, ack) => {
@@ -114,9 +130,19 @@ io.on("connection", (socket: GameSocket) => {
   socket.on("join", (rawCode, name, ack) => {
     const room = rooms.get(String(rawCode).trim().toUpperCase());
     if (!room) return ack({ ok: false, error: "Room not found" });
-    if (room.players.length >= 2 || room.phase !== "lobby") return ack({ ok: false, error: "Room is full" });
-    enter(room, cleanName(name, "Player 2"));
+    if (room.phase !== "lobby") return ack({ ok: false, error: "That game has already started" });
+    if (room.players.length >= MAX_ROOM_PLAYERS) return ack({ ok: false, error: "Room is full" });
+    enter(room, cleanName(name, `Player ${room.players.length + 1}`));
     ack({ ok: true, code: room.code });
+  });
+
+  socket.on("start", (ack) => {
+    const room = roomOf();
+    if (!room) return ack({ ok: false, error: "No room" });
+    if (room.players[0]?.id !== socket.id) return ack({ ok: false, error: "Only the host can start the game" });
+    if (room.phase !== "lobby") return ack({ ok: false, error: "The game has already started" });
+    if (room.players.length < 2) return ack({ ok: false, error: "You need at least 2 players" });
+    ack({ ok: true });
     startGame(room);
   });
 
@@ -131,22 +157,54 @@ io.on("connection", (socket: GameSocket) => {
     room.actions[socket.id] = action;
     ack({ ok: true });
     io.to(room.code).emit("locked", socket.id);
-    if (room.players.every((p) => room.actions[p.id])) reveal(room);
+    if (allAliveLocked(room)) reveal(room);
   });
 
   socket.on("rematch", () => {
     const room = roomOf();
     if (!room || room.phase !== "over") return;
     room.rematch.add(socket.id);
-    if (room.players.every((p) => room.rematch.has(p.id))) startGame(room);
+    if (room.players.length >= 2 && room.players.every((p) => room.rematch.has(p.id))) startGame(room);
   });
 
   socket.on("disconnect", () => {
     const room = roomOf();
     if (!room) return;
-    clearTimer(room);
-    rooms.delete(room.code);
-    socket.to(room.code).emit("opponent_left");
+    const leaver = room.players.find((p) => p.id === socket.id);
+    const wasHost = room.players[0]?.id === socket.id;
+    room.players = room.players.filter((p) => p.id !== socket.id);
+    room.rematch.delete(socket.id);
+    delete room.actions[socket.id]; // the engine rejects moves from eliminated players
+
+    if (room.players.length === 0) {
+      clearTimer(room);
+      rooms.delete(room.code);
+      return;
+    }
+    io.to(room.code).emit("player_left", socket.id, leaver?.name ?? "A player");
+
+    if (room.phase === "lobby") {
+      if (wasHost) {
+        // Nobody else can start the game, so close the room.
+        rooms.delete(room.code);
+      } else {
+        io.to(room.code).emit("room", roomInfo(room));
+      }
+      return;
+    }
+
+    if (!room.game) return;
+    room.game = forfeitPlayer(room.game, socket.id);
+    if (room.game.status === "finished" && room.phase !== "over") {
+      // The leaver was the last opponent: end the game now, with no round to play back.
+      clearTimer(room);
+      room.phase = "over";
+      io.to(room.code).emit("round_result", { round: room.game.round, actions: {}, events: [], state: room.game });
+    } else if (room.phase === "collecting" && allAliveLocked(room)) {
+      reveal(room);
+    } else if (room.phase === "over" && room.players.length >= 2 && room.players.every((p) => room.rematch.has(p.id))) {
+      startGame(room);
+    }
   });
 });
 

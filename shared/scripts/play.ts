@@ -84,8 +84,18 @@ async function chooseAction(state: GameState, playerId: string): Promise<Action>
   const options: { label: string; action: Action }[] = [];
   if (legal.reload) options.push({ label: "Reload", action: { type: "reload" } });
   if (legal.block) options.push({ label: "Block", action: { type: "block" } });
+  if (legal.doubleBlock) options.push({ label: "Block 2 (stops double shots only)", action: { type: "double_block" } });
   for (const t of legal.fireTargets) {
     options.push({ label: `Fire at ${name(state, t)}`, action: { type: "fire", targetId: t } });
+  }
+  for (const t of legal.doubleFireTargets) {
+    options.push({ label: `Double shot at ${name(state, t)}`, action: { type: "double_fire", targetId: t } });
+  }
+  for (const [a, b] of legal.splitFirePairs) {
+    options.push({
+      label: `Split shot at ${name(state, a)} + ${name(state, b)}`,
+      action: { type: "split_fire", targetIds: [a, b] },
+    });
   }
 
   const me = getPlayer(state, playerId)!;
@@ -110,15 +120,19 @@ function describeAction(state: GameState, a: ResolvedAction): string {
   switch (a.type) {
     case "reload": return "reloads";
     case "block": return "blocks";
+    case "double_block": return "blocks (double)";
     case "fire": return `fires at ${name(state, a.targetId)}`;
+    case "double_fire": return `double-shoots ${name(state, a.targetId)}`;
+    case "split_fire": return `splits shots at ${name(state, a.targetIds[0])} and ${name(state, a.targetIds[1])}`;
     case "none": return "did nothing";
   }
 }
 
 function narrate(state: GameState, e: RoundEvent): string | null {
   switch (e.type) {
-    case "hit": return `💥 ${name(state, e.shooterId)} hits ${name(state, e.targetId)}!`;
-    case "shot_blocked": return `🛡  ${name(state, e.targetId)} blocks ${name(state, e.shooterId)}'s shot.`;
+    case "shots_collided": return `💫 ${name(state, e.playerIds[0])}'s and ${name(state, e.playerIds[1])}'s bullets collide in mid-air (${e.bullets} each).`;
+    case "hit": return `💥 ${name(state, e.shooterId)} hits ${name(state, e.targetId)}${e.bullets === 2 ? " with a double shot" : ""}!${e.incoming >= 2 ? ` (${e.incoming} bullets at once: ${e.incoming >= 3 ? "nothing" : "only Block 2"} stops that)` : ""}`;
+    case "shot_blocked": return `🛡  ${name(state, e.targetId)} blocks ${name(state, e.shooterId)}'s ${e.bullets === 2 ? "double " : ""}shot.`;
     case "eliminated": return `☠  ${name(state, e.playerId)} is out!`;
     default: return null; // reload/block/fire/idle are already shown in the reveal
   }

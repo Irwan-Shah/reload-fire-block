@@ -5,6 +5,7 @@
  */
 
 import {
+  EVENT_MS,
   createGame,
   habitBot,
   habitOf,
@@ -24,8 +25,6 @@ export const YOU = "you";
 const BOT = "bot";
 const BOT_NAME = "Bot";
 const ROUND_MS = 10_000;
-/** Matches the client's event playback speed, so the next round waits for the story to finish. */
-const EVENT_MS = 700;
 
 export class BotRoom {
   private game!: GameState;
@@ -41,7 +40,7 @@ export class BotRoom {
   ) {}
 
   start() {
-    this.on.room({ code: "", players: [{ id: YOU, name: this.name }, { id: BOT, name: BOT_NAME }] });
+    this.on.room({ code: "", players: [{ id: YOU, name: this.name }, { id: BOT, name: BOT_NAME }], hostId: YOU });
     this.rematch();
   }
 

@@ -107,12 +107,30 @@ export function validateAction(state: GameState, playerId: PlayerId, action: Act
       return player.ammo >= rules.maxAmmo ? fail("AMMO_FULL") : OK;
 
     case "block":
+    case "double_block":
       return player.blockStreak >= rules.maxConsecutiveBlocks ? fail("BLOCK_LIMIT") : OK;
 
     case "fire": {
       if (player.ammo < rules.fireCost) return fail("NOT_ENOUGH_AMMO");
-      const target = getPlayer(state, action.targetId);
-      if (!target || !target.alive || target.id === player.id) return fail("INVALID_TARGET");
+      return isValidTarget(state, player, action.targetId) ? OK : fail("INVALID_TARGET");
+    }
+
+    case "double_fire": {
+      if (player.ammo < rules.doubleFireCost) return fail("NOT_ENOUGH_AMMO");
+      return isValidTarget(state, player, action.targetId) ? OK : fail("INVALID_TARGET");
+    }
+
+    case "split_fire": {
+      if (player.ammo < rules.doubleFireCost) return fail("NOT_ENOUGH_AMMO");
+      // The payload comes off a socket, so do not trust its shape.
+      if (!Array.isArray(action.targetIds) || action.targetIds.length !== 2) {
+        return fail("INVALID_TARGET");
+      }
+      const [first, second] = action.targetIds;
+      if (first === second) return fail("SAME_TARGET");
+      if (!isValidTarget(state, player, first) || !isValidTarget(state, player, second)) {
+        return fail("INVALID_TARGET");
+      }
       return OK;
     }
 
@@ -130,10 +148,28 @@ export function getLegalActions(state: GameState, playerId: PlayerId): LegalActi
     .filter((t) => validateAction(state, playerId, { type: "fire", targetId: t.id }).ok)
     .map((t) => t.id);
 
+  const doubleFireTargets = state.players
+    .filter((t) => validateAction(state, playerId, { type: "double_fire", targetId: t.id }).ok)
+    .map((t) => t.id);
+
+  const splitFirePairs: [PlayerId, PlayerId][] = [];
+  for (let i = 0; i < state.players.length; i++) {
+    for (let j = i + 1; j < state.players.length; j++) {
+      const a = state.players[i]!.id;
+      const b = state.players[j]!.id;
+      if (validateAction(state, playerId, { type: "split_fire", targetIds: [a, b] }).ok) {
+        splitFirePairs.push([a, b]);
+      }
+    }
+  }
+
   return {
     reload: validateAction(state, playerId, { type: "reload" }).ok,
     block: validateAction(state, playerId, { type: "block" }).ok,
     fireTargets,
+    doubleFireTargets,
+    splitFirePairs,
+    doubleBlock: validateAction(state, playerId, { type: "double_block" }).ok,
   };
 }
 
@@ -149,9 +185,14 @@ export function getLegalActions(state: GameState, playerId: PlayerId): LegalActi
  *
  *   1. Apply each player's own action (reload gains ammo, fire spends it,
  *      block/idle update the block streak).
- *   2. Deliver every shot: blocked if the target blocked, otherwise a hit.
- *      A player who is shot this round still gets their own shot off, so
- *      mutual fire means both are hit.
+ *   2. Deliver shots:
+ *      a. Bullets two players fire at each other collide one-for-one. Equal
+ *         amounts cancel out; the bigger volley's leftover bullets carry on.
+ *      b. Bullets from everyone reaching the same target add up into a pile.
+ *         Block stops a pile of exactly 1, Block 2 a pile of exactly 2, and
+ *         nothing stops 3 or more. A blocked pile is blocked whole.
+ *      c. Each volley that gets through deals `fireDamage` (a double shot
+ *         still counts as one hit).
  *   3. Eliminate anyone at 0 HP.
  *   4. Check for game over; otherwise advance to the next round.
  *
@@ -176,6 +217,7 @@ export function resolveRound(state: GameState, actions: ActionMap): RoundResult 
   const contenders = next.players.filter((p) => p.alive);
   const events: RoundEvent[] = [];
   const resolved: Record<PlayerId, ResolvedAction> = {};
+  const volleys: Volley[] = [];
 
   // 1. Each player's own action.
   for (const player of contenders) {
@@ -192,10 +234,26 @@ export function resolveRound(state: GameState, actions: ActionMap): RoundResult 
         player.blockStreak += 1;
         events.push({ type: "blocked", playerId: player.id });
         break;
+      case "double_block":
+        player.blockStreak += 1;
+        events.push({ type: "double_blocked", playerId: player.id });
+        break;
       case "fire":
         player.ammo -= rules.fireCost;
         player.blockStreak = 0;
-        events.push({ type: "fired", shooterId: player.id, targetId: action.targetId });
+        volleys.push({ shooterId: player.id, targetId: action.targetId, bullets: 1 });
+        break;
+      case "double_fire":
+        player.ammo -= rules.doubleFireCost;
+        player.blockStreak = 0;
+        volleys.push({ shooterId: player.id, targetId: action.targetId, bullets: 2 });
+        break;
+      case "split_fire":
+        player.ammo -= rules.doubleFireCost;
+        player.blockStreak = 0;
+        for (const targetId of action.targetIds) {
+          volleys.push({ shooterId: player.id, targetId, bullets: 1 });
+        }
         break;
       case "none":
         player.blockStreak = 0;
@@ -204,27 +262,45 @@ export function resolveRound(state: GameState, actions: ActionMap): RoundResult 
     }
   }
 
-  // 2. Deliver shots.
-  for (const shooter of contenders) {
-    const action = resolved[shooter.id];
-    if (action?.type !== "fire") continue;
+  // 2. Deliver shots. Story order: every `fired`, then collisions, then each volley's outcome.
+  for (const v of volleys) {
+    events.push({ type: "fired", ...v });
+  }
 
-    const target = contenders.find((p) => p.id === action.targetId);
-    if (!target) continue; // unreachable: validated above
+  // 2a. Head-on: bullets two players aim at each other cancel one-for-one.
+  // Each shooter sends at most one volley per target, so each pair meets once.
+  const left = volleys.map((v) => v.bullets as number);
+  volleys.forEach((v, i) => {
+    const j = volleys.findIndex((w, k) => k > i && w.shooterId === v.targetId && w.targetId === v.shooterId);
+    if (j < 0) return;
+    const cancelled = Math.min(left[i]!, left[j]!);
+    left[i]! -= cancelled;
+    left[j]! -= cancelled;
+    events.push({ type: "shots_collided", playerIds: [v.shooterId, v.targetId], bullets: cancelled });
+  });
 
-    if (resolved[target.id]?.type === "block") {
-      events.push({ type: "shot_blocked", shooterId: shooter.id, targetId: target.id });
+  // 2b. Pile up what got through at each target.
+  const incoming = new Map<PlayerId, number>();
+  volleys.forEach((v, i) => incoming.set(v.targetId, (incoming.get(v.targetId) ?? 0) + left[i]!));
+
+  // 2c. Judge each pile against the target's own move.
+  volleys.forEach((v, i) => {
+    const bullets = left[i]!;
+    if (bullets === 0) return; // destroyed in a collision
+    const target = contenders.find((p) => p.id === v.targetId);
+    if (!target) return; // unreachable: validated above
+
+    const pile = incoming.get(target.id)!;
+    const move = resolved[target.id]?.type;
+    const stopped = (pile === 1 && move === "block") || (pile === 2 && move === "double_block");
+    const outcome = { shooterId: v.shooterId, targetId: v.targetId, bullets: bullets as 1 | 2, incoming: pile };
+    if (stopped) {
+      events.push({ type: "shot_blocked", ...outcome });
     } else {
       target.hp = Math.max(0, target.hp - rules.fireDamage);
-      events.push({
-        type: "hit",
-        shooterId: shooter.id,
-        targetId: target.id,
-        damage: rules.fireDamage,
-        hpLeft: target.hp,
-      });
+      events.push({ type: "hit", ...outcome, damage: rules.fireDamage, hpLeft: target.hp });
     }
-  }
+  });
 
   // 3. Eliminations.
   for (const player of contenders) {
@@ -250,11 +326,46 @@ export function resolveRound(state: GameState, actions: ActionMap): RoundResult 
   return { round: state.round, actions: resolved, events, state: next };
 }
 
+/**
+ * Remove a player who left mid-game (the server calls this on disconnect).
+ * They are eliminated at once and the game ends if that leaves 0 or 1 players.
+ * It does not advance the round: the round in progress carries on without them.
+ * A player who is already out, or a finished game, comes back unchanged.
+ */
+export function forfeitPlayer(state: GameState, playerId: PlayerId): GameState {
+  const player = getPlayer(state, playerId);
+  if (!player) throw new EngineError("UNKNOWN_PLAYER", `Unknown player ${playerId}`);
+  if (state.status !== "playing" || !player.alive) return state;
+
+  const next: GameState = structuredClone(state);
+  const leaver = getPlayer(next, playerId)!;
+  leaver.alive = false;
+  leaver.hp = 0;
+
+  const survivors = alivePlayers(next);
+  const [onlySurvivor] = survivors;
+  if (survivors.length === 1 && onlySurvivor) finish(next, onlySurvivor.id, "last_standing");
+  else if (survivors.length === 0) finish(next, null, "all_eliminated");
+  return next;
+}
+
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
 const OK: ValidationResult = { ok: true };
+
+/** One group of bullets from one shooter at one target. */
+interface Volley {
+  shooterId: PlayerId;
+  targetId: PlayerId;
+  bullets: 1 | 2;
+}
+
+function isValidTarget(state: GameState, shooter: PlayerState, targetId: PlayerId): boolean {
+  const target = getPlayer(state, targetId);
+  return !!target && target.alive && target.id !== shooter.id;
+}
 
 function fail(code: ActionErrorCode): ValidationResult {
   return { ok: false, code };
