@@ -19,4 +19,4 @@ export type {
   ServerToClientEvents,
 } from "./protocol.js";
 export { EVENT_MS, MAX_ROOM_PLAYERS } from "./protocol.js";
-export { habitBot, habitOf, legalList, pick, type Habit, type Rand } from "./bots.js";
+export { habitBot, habitOf, legalList, pick, readerBot, type Habit, type Rand } from "./bots.js";

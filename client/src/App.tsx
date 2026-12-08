@@ -180,6 +180,8 @@ export function App() {
   const start = () => {
     socket.emit("start", (r) => (r.ok ? setError("") : setError(r.error)));
   };
+  const addBot = () => socket.emit("add_bot", (r) => (r.ok ? setError("") : setError(r.error)));
+  const removeBot = (id: string) => socket.emit("remove_bot", id, (r) => (r.ok ? setError("") : setError(r.error)));
   const playBot = () => {
     saveName();
     setMode("bot");
@@ -278,12 +280,16 @@ export function App() {
                   {p.name}
                   {p.id === myId && <span className="quiet"> (you)</span>}
                   {p.id === room.hostId && <span className="quiet"> (host)</span>}
+                  {p.bot && room.hostId === myId && (
+                    <button className="roster-remove" onClick={() => removeBot(p.id)} aria-label={`Remove ${p.name}`}>remove</button>
+                  )}
                 </li>
               ))}
             </ul>
             {room && room.hostId === myId ? (
               <>
                 <button className="btn btn-ink" onClick={start} disabled={room.players.length < 2}>Start game</button>
+                {room.players.length < MAX_ROOM_PLAYERS && <button className="btn" onClick={addBot}>Add bot</button>}
                 {room.players.length < 2 && <p className="quiet waiting">Waiting for someone to join</p>}
               </>
             ) : (

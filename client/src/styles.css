@@ -268,9 +268,10 @@ input:focus { outline: none; border-color: var(--ink-you); background: #fff; }
 
 /* waiting room */
 .roster { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; font-family: var(--display); font-weight: 800; font-size: 1.4rem; }
+.roster-remove { margin-left: 8px; padding: 0; border: 0; background: none; font: inherit; font-family: var(--body); font-weight: 400; font-size: 0.9rem; color: var(--faded); text-decoration: underline; cursor: pointer; }
 .roster .quiet { font-family: var(--body); font-weight: 400; font-size: 0.9rem; }
 
-/* 3-4 players: two columns, you first */
+/* 3-6 players: two columns, you first */
 .arena.many .fighter { padding: 12px 16px 12px 0; border-left: 0; text-align: left; }
 .arena.many .fighter:nth-child(even) { padding: 12px 0 12px 16px; border-left: 2px solid var(--graphite); text-align: right; }
 .arena.many .fighter:nth-child(n + 3) { border-top: 2px solid var(--graphite); }

@@ -11,11 +11,13 @@ export type Ack<T extends object = object> = ({ ok: true } & T) | { ok: false; e
 export const EVENT_MS = 700;
 
 /** Most players one online room holds (the engine itself allows up to `rules.maxPlayers`). */
-export const MAX_ROOM_PLAYERS = 4;
+export const MAX_ROOM_PLAYERS = 6;
 
 export interface RoomPlayer {
   id: PlayerId;
   name: string;
+  /** A server-run bot the host added in the lobby. */
+  bot?: boolean;
 }
 
 export interface RoomInfo {
@@ -37,6 +39,10 @@ export interface ClientToServerEvents {
   join: (code: string, name: string, ack: (r: Ack<{ code: string }>) => void) => void;
   /** Host only, with 2+ players in the room. */
   start: (ack: (r: Ack) => void) => void;
+  /** Host only, in the lobby, while the room has space. */
+  add_bot: (ack: (r: Ack) => void) => void;
+  /** Host only, in the lobby. */
+  remove_bot: (botId: PlayerId, ack: (r: Ack) => void) => void;
   submit: (round: number, action: Action, ack: (r: Ack) => void) => void;
   rematch: () => void;
 }

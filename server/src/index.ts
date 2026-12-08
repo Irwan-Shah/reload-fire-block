@@ -9,12 +9,18 @@ import {
   MAX_ROOM_PLAYERS,
   createGame,
   forfeitPlayer,
+  habitBot,
+  habitOf,
+  readerBot,
   resolveRound,
   validateAction,
+  type Action,
   type ActionMap,
   type ClientToServerEvents,
   type GameState,
+  type Habit,
   type RoomInfo,
+  type RoundResult,
   type RoomPlayer,
   type ServerToClientEvents,
 } from "@rfb/shared";
@@ -37,6 +43,8 @@ interface Room {
   actions: ActionMap;
   rematch: Set<string>;
   timer: NodeJS.Timeout | null;
+  /** What each foe did in 1v1 endgames, keyed `botId>foeId`. Kept across rematches. */
+  habits: Record<string, Habit[]>;
 }
 
 const app = express();
@@ -55,9 +63,30 @@ function newCode(): string {
   }
 }
 
-/** The host is whoever has been in the room longest. */
+const humans = (room: Room) => room.players.filter((p) => !p.bot);
+/** The host is whichever human has been in the room longest. */
+const hostOf = (room: Room) => humans(room)[0]?.id ?? "";
+
 function roomInfo(room: Room): RoomInfo {
-  return { code: room.code, players: room.players, hostId: room.players[0]?.id ?? "" };
+  return { code: room.code, players: room.players, hostId: hostOf(room) };
+}
+
+/** Learns the foe's habits once it's down to 1v1; with more players alive, plays the simpler reader. */
+function botMove(room: Room, game: GameState, id: string): Action {
+  const alive = game.players.filter((p) => p.alive);
+  const foe = alive.find((p) => p.id !== id);
+  if (alive.length === 2 && foe) return habitBot(game, id, room.habits[`${id}>${foe.id}`] ?? [], Math.random);
+  return readerBot(game, id, Math.random);
+}
+
+function recordHabits(room: Room, before: GameState, actions: RoundResult["actions"]) {
+  const alive = before.players.filter((p) => p.alive);
+  if (alive.length !== 2) return;
+  for (const [me, foe] of [alive, [...alive].reverse()]) {
+    if (!room.players.find((p) => p.id === me!.id)?.bot) continue;
+    const key = `${me!.id}>${foe!.id}`;
+    (room.habits[key] ??= []).push(habitOf(before, me!.id, foe!.id, actions[foe!.id]?.type ?? "none"));
+  }
 }
 
 /** Everyone still in the game has locked in (eliminated players don't pick). */
@@ -83,6 +112,19 @@ function startRound(room: Room) {
   io.to(room.code).emit("round_start", { round: room.game.round, durationMs: ROUND_MS, state: room.game });
   clearTimer(room);
   room.timer = setTimeout(() => reveal(room), ROUND_MS + GRACE_MS);
+
+  const game = room.game;
+  for (const p of room.players) {
+    if (!p.bot || !game.players.find((g) => g.id === p.id)?.alive) continue;
+    // Decided from the board at round start, never from anyone's pick this round.
+    const move = botMove(room, game, p.id);
+    setTimeout(() => {
+      if (rooms.get(room.code) !== room || room.phase !== "collecting" || room.game !== game) return;
+      room.actions[p.id] = move;
+      io.to(room.code).emit("locked", p.id);
+      if (allAliveLocked(room)) reveal(room);
+    }, Math.min(ROUND_MS * 0.8, 1200 + Math.random() * 3500));
+  }
 }
 
 function reveal(room: Room) {
@@ -91,6 +133,7 @@ function reveal(room: Room) {
   room.phase = "revealing";
   // Anyone who didn't lock in counts as "none" (the engine handles that).
   const result = resolveRound(room.game, room.actions);
+  recordHabits(room, room.game, result.actions);
   room.game = result.state;
   io.to(room.code).emit("round_result", result);
   if (result.state.status === "finished") {
@@ -121,6 +164,7 @@ io.on("connection", (socket: GameSocket) => {
       actions: {},
       rematch: new Set(),
       timer: null,
+      habits: {},
     };
     rooms.set(room.code, room);
     enter(room, cleanName(name, "Player 1"));
@@ -139,11 +183,32 @@ io.on("connection", (socket: GameSocket) => {
   socket.on("start", (ack) => {
     const room = roomOf();
     if (!room) return ack({ ok: false, error: "No room" });
-    if (room.players[0]?.id !== socket.id) return ack({ ok: false, error: "Only the host can start the game" });
+    if (hostOf(room) !== socket.id) return ack({ ok: false, error: "Only the host can start the game" });
     if (room.phase !== "lobby") return ack({ ok: false, error: "The game has already started" });
     if (room.players.length < 2) return ack({ ok: false, error: "You need at least 2 players" });
     ack({ ok: true });
     startGame(room);
+  });
+
+  socket.on("add_bot", (ack) => {
+    const room = roomOf();
+    if (!room || hostOf(room) !== socket.id) return ack({ ok: false, error: "Only the host can add bots" });
+    if (room.phase !== "lobby") return ack({ ok: false, error: "The game has already started" });
+    if (room.players.length >= MAX_ROOM_PLAYERS) return ack({ ok: false, error: "Room is full" });
+    let n = 1;
+    while (room.players.some((p) => p.id === `bot:${n}`)) n++;
+    room.players.push({ id: `bot:${n}`, name: `Bot ${n}`, bot: true });
+    io.to(room.code).emit("room", roomInfo(room));
+    ack({ ok: true });
+  });
+
+  socket.on("remove_bot", (botId, ack) => {
+    const room = roomOf();
+    if (!room || hostOf(room) !== socket.id) return ack({ ok: false, error: "Only the host can remove bots" });
+    if (room.phase !== "lobby") return ack({ ok: false, error: "The game has already started" });
+    room.players = room.players.filter((p) => !(p.bot && p.id === botId));
+    io.to(room.code).emit("room", roomInfo(room));
+    ack({ ok: true });
   });
 
   socket.on("submit", (round, action, ack) => {
@@ -164,19 +229,20 @@ io.on("connection", (socket: GameSocket) => {
     const room = roomOf();
     if (!room || room.phase !== "over") return;
     room.rematch.add(socket.id);
-    if (room.players.length >= 2 && room.players.every((p) => room.rematch.has(p.id))) startGame(room);
+    if (room.players.length >= 2 && humans(room).every((p) => room.rematch.has(p.id))) startGame(room);
   });
 
   socket.on("disconnect", () => {
     const room = roomOf();
     if (!room) return;
     const leaver = room.players.find((p) => p.id === socket.id);
-    const wasHost = room.players[0]?.id === socket.id;
+    const wasHost = hostOf(room) === socket.id;
     room.players = room.players.filter((p) => p.id !== socket.id);
     room.rematch.delete(socket.id);
     delete room.actions[socket.id]; // the engine rejects moves from eliminated players
 
-    if (room.players.length === 0) {
+    if (humans(room).length === 0) {
+      // Bots alone don't keep a room open.
       clearTimer(room);
       rooms.delete(room.code);
       return;
@@ -202,7 +268,7 @@ io.on("connection", (socket: GameSocket) => {
       io.to(room.code).emit("round_result", { round: room.game.round, actions: {}, events: [], state: room.game });
     } else if (room.phase === "collecting" && allAliveLocked(room)) {
       reveal(room);
-    } else if (room.phase === "over" && room.players.length >= 2 && room.players.every((p) => room.rematch.has(p.id))) {
+    } else if (room.phase === "over" && room.players.length >= 2 && humans(room).every((p) => room.rematch.has(p.id))) {
       startGame(room);
     }
   });
